@@ -40,7 +40,7 @@ async function boot() {
     const f = await q(sb.from('follows').select('followee').eq('follower', S.uid));
     S.follows = new Set(f.map(x => x.followee));
     await loadMine();
-  } catch (e) { fail(e); main.innerHTML = `<div class="empty"><p>No se pudo conectar. Revisá tu internet.</p><button class="btn" data-act="reintentar">Reintentar</button></div>`; return; }
+  } catch (e) { fail(e); const m = String(e?.message || e?.code || e || ''); const falta = /does not exist|schema cache|PGRST20[25]|42P01/i.test(m + ' ' + (e?.code || '')); main.innerHTML = `<div class="empty"><p>${falta ? 'La base de datos todavía no tiene las tablas. Falta correr el archivo schema.sql en Supabase.' : 'No se pudo conectar con la base de datos.'}</p><p class="note">Detalle: ${esc(m)}</p><button class="btn" data-act="reintentar">Reintentar</button> <button class="btn ghost" data-act="salir">Cerrar sesión</button></div>`; return; }
   $('#nav').hidden = false; $('#st').textContent = '@' + S.me.usuario;
   route();
 }
