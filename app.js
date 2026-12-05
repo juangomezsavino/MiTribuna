@@ -82,7 +82,7 @@ function route() {
   const navOn = v === 'u' && a === S.me.usuario ? 'perfil' : v === 'u' ? 'amigos' : v === 'editar' ? 'cargar' : v === 'p' ? '' : v;
   document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x.dataset.go === navOn));
   const done = () => { if (tok !== S.tok) return false; const y = S.scroll[h]; scrollTo(0, (v === 'inicio' || v === 'u') && y ? y : 0); return true; };
-  const run = async (fn) => { loading(); try { const html = await fn(); if (tok !== S.tok) return; main.innerHTML = html + datalists(); done(); } catch (e) { if (tok === S.tok) { fail(e); main.innerHTML = `<div class="empty"><p>No se pudo cargar.</p><button class="btn" data-act="reintentar">Reintentar</button></div>`; } } };
+  const run = async (fn) => { loading(); try { const html = await fn(); if (tok !== S.tok) return; main.innerHTML = html + datalists(); done(); } catch (e) { if (tok === S.tok) { fail(e); main.innerHTML = `<div class="empty"><p>No se pudo cargar.</p><p class="note">Detalle: ${esc(e?.message || e?.code || e)}</p><button class="btn" data-act="reintentar">Reintentar</button></div>`; } } };
   if (v === 'cargar') { S.draft = nuevoDraft(); main.innerHTML = vCargar() + datalists(); scrollTo(0, 0); }
   else if (v === 'editar') { const p = S.mine.find(x => x.id === a); if (!p) { location.hash = 'inicio'; return; } S.draft = { ...p, fotos: p.fotos.map(url => ({ url })) }; main.innerHTML = vCargar() + datalists(); scrollTo(0, 0); }
   else if (v === 'amigos') run(vAmigos);
@@ -112,7 +112,7 @@ function card(p, opts = {}) {
  <a class="ic" href="#p/${esc(p.id)}" aria-label="Comentarios"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 5h16v11H9l-5 4z"/></svg>${nc || ''}</a>
  ${mine ? `<button class="ic ${p.fijado ? 'on' : ''}" data-act="fijar" data-id="${esc(p.id)}">${PIN}${p.fijado ? 'Fijado' : 'Fijar'}</button>` : ''}</div></div></article>`;
 }
-const SEL = '*,autor:profiles(*),likes(count),comentarios(count)';
+const SEL = '*,autor:profiles!partidos_user_id_fkey(*),likes(count),comentarios(count)';
 async function myLikes(ids) { if (!ids.length) return new Set(); const r = await q(sb.from('likes').select('partido_id').eq('user_id', S.uid).in('partido_id', ids)); return new Set(r.map(x => x.partido_id)); }
 
 /* ---------- inicio ---------- */
@@ -206,7 +206,7 @@ const pfpInner = f => `${av({ ...S.me, foto_url: f && f.preview ? f.preview : f 
 async function vPost(id) {
   const [p, cs] = await Promise.all([
     q(sb.from('partidos').select(SEL).eq('id', id).maybeSingle()),
-    q(sb.from('comentarios').select('*,autor:profiles(*)').eq('partido_id', id).order('created_at')),
+    q(sb.from('comentarios').select('*,autor:profiles!comentarios_user_id_fkey(*)').eq('partido_id', id).order('created_at')),
   ]);
   if (!p) return `<button class="btn sec" data-act="volver">‹ Volver</button><div class="empty"><p>Esta publicación ya no existe.</p></div>`;
   const lk = await myLikes([p.id]);
