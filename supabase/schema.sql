@@ -124,3 +124,7 @@ create policy "subir mis fotos" on storage.objects for insert to authenticated
 drop policy if exists "borrar mis fotos" on storage.objects;
 create policy "borrar mis fotos" on storage.objects for delete to authenticated
   using (bucket_id = 'fotos' and (storage.foldername(name))[1] = auth.uid()::text);
+
+-- ---------- Acceso de la app a las tablas (los permisos de arriba siguen controlando qué ve y edita cada uno) ----------
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on public.profiles, public.partidos, public.follows, public.likes, public.comentarios to authenticated;
