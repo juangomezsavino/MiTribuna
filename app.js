@@ -1,0 +1,405 @@
+/* MiTribuna: la app. Usa datos.js (equipos, dibujos) y config.js (conexión a Supabase). */
+(() => {
+const $ = s => document.querySelector(s);
+const cfg = window.TRIBUNEANDO_CONFIG || {};
+const okUrl = u => typeof u === 'string' && /^https:\/\//.test(u);
+const seedOf = id => { let h = 7; for (const c of String(id)) h = (h * 31 + c.charCodeAt(0)) % 997; return h + 3; };
+const main = $('#main');
+
+/* ---------- estado ---------- */
+const S = { uid: null, me: null, follows: new Set(), mine: [], draft: null, editPerfil: false, pfoto: undefined, scroll: {}, tok: 0, recovery: false };
+let sb = null;
+
+function toast(t) { const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('on'), 2800); }
+function fail(e, msg) { console.error(e); toast(msg || 'Algo falló. Revisá tu conexión y probá de nuevo.'); }
+const loading = () => { main.innerHTML = '<p class="note" style="text-align:center;padding:40px 0">Cargando…</p>'; };
+async function q(p) { const { data, error, count } = await p; if (error) throw error; return count !== undefined && count !== null && data === null ? count : data; }
+
+/* ---------- arranque ---------- */
+if (!cfg.url || !cfg.key || cfg.url.includes('PEGAR') || !window.supabase) {
+  main.innerHTML = `<div class="empty"><h2>Falta conectar la base de datos</h2><p>Completá <b>config.js</b> con la Project URL y la clave pública de Supabase.</p></div>`;
+  $('#nav').hidden = true; $('#st').textContent = '';
+  return;
+}
+sb = window.supabase.createClient(cfg.url, cfg.key);
+
+sb.auth.onAuthStateChange((ev, session) => {
+  if (ev === 'PASSWORD_RECOVERY') { S.recovery = true; }
+  const uid = session?.user?.id || null;
+  if (ev === 'INITIAL_SESSION' || uid !== S.uid || ev === 'PASSWORD_RECOVERY') { S.uid = uid; setTimeout(boot, 0); }
+});
+
+async function boot() {
+  S.me = null; S.mine = []; S.follows = new Set();
+  if (!S.uid) { $('#nav').hidden = true; $('#st').textContent = ''; return vAuth(); }
+  if (S.recovery) { $('#nav').hidden = true; return vNuevaClave(); }
+  loading();
+  try {
+    S.me = await q(sb.from('profiles').select('*').eq('id', S.uid).maybeSingle());
+    if (!S.me) { $('#nav').hidden = true; return vOnboarding(); }
+    const f = await q(sb.from('follows').select('followee').eq('follower', S.uid));
+    S.follows = new Set(f.map(x => x.followee));
+    await loadMine();
+  } catch (e) { fail(e); main.innerHTML = `<div class="empty"><p>No se pudo conectar. Revisá tu internet.</p><button class="btn" data-act="reintentar">Reintentar</button></div>`; return; }
+  $('#nav').hidden = false; $('#st').textContent = '@' + S.me.usuario;
+  route();
+}
+async function loadMine() { S.mine = await q(sb.from('partidos').select('*').eq('user_id', S.uid).order('fecha', { ascending: false })); }
+
+/* ---------- pantallas de cuenta ---------- */
+function vAuth(modo = 'entrar', msg = '') {
+  main.innerHTML = `<section class="hero" style="grid-template-columns:1fr"><div><h2>Tu historial de cancha</h2><p>Cargá cada partido al que fuiste, con fotos y reseña, y mirá los de tus amigos.</p></div></section>
+  <form class="frm" id="fauth" data-modo="${modo}"><h2>${modo === 'crear' ? 'Crear cuenta' : modo === 'olvide' ? 'Recuperar contraseña' : 'Entrar'}</h2>
+  ${msg ? `<p class="note" style="margin:0">${esc(msg)}</p>` : ''}
+  <label>Mail<input type="email" name="email" required autocomplete="email" inputmode="email"></label>
+  ${modo !== 'olvide' ? `<label>Contraseña<input type="password" name="pass" required minlength="6" autocomplete="${modo === 'crear' ? 'new-password' : 'current-password'}"></label>` : ''}
+  <button class="btn">${modo === 'crear' ? 'Crear cuenta' : modo === 'olvide' ? 'Mandarme el mail' : 'Entrar'}</button>
+  <div class="bar">${modo !== 'entrar' ? `<button type="button" class="btn ghost" data-act="authmodo" data-m="entrar">Ya tengo cuenta</button>` : `<button type="button" class="btn ghost" data-act="authmodo" data-m="crear">Crear cuenta nueva</button><button type="button" class="btn ghost" data-act="authmodo" data-m="olvide">Me olvidé la contraseña</button>`}</div></form>`;
+}
+function vNuevaClave() {
+  main.innerHTML = `<form class="frm" id="fclave"><h2>Nueva contraseña</h2><label>Contraseña nueva<input type="password" name="pass" required minlength="6" autocomplete="new-password"></label><button class="btn">Guardar</button></form>`;
+}
+function vOnboarding() {
+  main.innerHTML = `<form class="frm" id="fperfil" data-nuevo="1"><h2>Armá tu perfil</h2><p class="note" style="margin:0">Así te van a encontrar tus amigos.</p>${perfilCampos({ usuario: '', nombre: '', club: '', bio: '' })}<button class="btn">Empezar</button><button type="button" class="btn ghost" data-act="salir">Salir</button></form>
+  ${datalists()}`;
+}
+const perfilCampos = p => `
+ <label>Usuario<input name="usuario" value="${esc(p.usuario)}" required pattern="[a-z0-9._]{3,30}" maxlength="30" autocapitalize="none" placeholder="ej: juancho.cancha"><small class="note" style="margin:0;font-weight:400">Minúsculas, números, punto o guion bajo.</small></label>
+ <label>Nombre<input name="nombre" value="${esc(p.nombre)}" required maxlength="40" placeholder="Tu nombre"></label>
+ <label>Club del que sos hincha<input name="club" list="dlteams" value="${esc(p.club)}" maxlength="60" placeholder="ej: Racing Club"></label>
+ <label>Sobre vos<input name="bio" value="${esc(p.bio)}" maxlength="120" placeholder="ej: Socio desde 2010, popular sur"></label>`;
+const datalists = () => `<datalist id="dlteams">${LISTA.map(t => `<option value="${esc(t)}">`).join('')}</datalist><datalist id="dlpais">${PAISES.map(t => `<option value="${esc(t)}">`).join('')}</datalist><datalist id="dlest">${ESTADIOS.map(t => `<option value="${esc(t)}">`).join('')}</datalist>`;
+
+/* ---------- rutas: #inicio  #cargar  #editar/ID  #amigos  #u/USUARIO[/stats|/tags]  #p/ID ---------- */
+window.addEventListener('hashchange', e => {
+  const old = (e.oldURL.split('#')[1] || 'inicio'); S.scroll[old] = scrollY; route();
+});
+function route() {
+  if (!S.me) return;
+  const h = decodeURIComponent(location.hash.slice(1)) || 'inicio';
+  const [v, a, b] = h.split('/');
+  const tok = ++S.tok;
+  const navOn = v === 'u' && a === S.me.usuario ? 'perfil' : v === 'u' ? 'amigos' : v === 'editar' ? 'cargar' : v === 'p' ? '' : v;
+  document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x.dataset.go === navOn));
+  const done = () => { if (tok !== S.tok) return false; const y = S.scroll[h]; scrollTo(0, (v === 'inicio' || v === 'u') && y ? y : 0); return true; };
+  const run = async (fn) => { loading(); try { const html = await fn(); if (tok !== S.tok) return; main.innerHTML = html + datalists(); done(); } catch (e) { if (tok === S.tok) { fail(e); main.innerHTML = `<div class="empty"><p>No se pudo cargar.</p><button class="btn" data-act="reintentar">Reintentar</button></div>`; } } };
+  if (v === 'cargar') { S.draft = nuevoDraft(); main.innerHTML = vCargar() + datalists(); scrollTo(0, 0); }
+  else if (v === 'editar') { const p = S.mine.find(x => x.id === a); if (!p) { location.hash = 'inicio'; return; } S.draft = { ...p, fotos: p.fotos.map(url => ({ url })) }; main.innerHTML = vCargar() + datalists(); scrollTo(0, 0); }
+  else if (v === 'amigos') run(vAmigos);
+  else if (v === 'u') run(() => vPerfil(a, b || 'partidos'));
+  else if (v === 'p') run(() => vPost(a));
+  else if (v === 'perfil') location.replace('#u/' + S.me.usuario);
+  else run(vInicio);
+}
+const go = h => { if (location.hash.slice(1) === h) route(); else location.hash = h; };
+
+/* ---------- tarjetas ---------- */
+const av = u => { u = u || {}; const c = tc(u.club); return `<div class="av" style="background:${c[0] === '#ffffff' ? c[1] : c[0]}">${okUrl(u.foto_url) ? `<img src="${esc(u.foto_url)}" alt="" loading="lazy">` : esc(ini(u.nombre || u.usuario))}</div>`; };
+function tagged(t) { return esc(t).replace(/@([a-z0-9._]{3,30})/g, (m, h) => { const hh = h.replace(/\.+$/, ''); return `<a href="#u/${hh}" class="tag">@${hh}</a>${h.slice(hh.length)}`; }); }
+const cnt = x => Array.isArray(x) ? (x[0]?.count || 0) : 0;
+function card(p, opts = {}) {
+  const u = p.autor || {}, mine = p.user_id === S.uid, fotos = (p.fotos || []).filter(okUrl), liked = opts.liked, nl = cnt(p.likes), nc = cnt(p.comentarios);
+  const pics = fotos.length ? fotos.map(f => `<img src="${esc(f)}" alt="Foto del partido" loading="lazy">`).join('') : tribuna(p.local, p.visitante, seedOf(p.id));
+  const chip = n => `<i class="chip" style="background:linear-gradient(90deg,${tc(n)[0]} 50%,${tc(n)[1]} 50%)"></i>`;
+  return `<article class="tk" ${opts.detalle ? '' : `data-post="${esc(p.id)}"`}><div class="who">${av(u)}<a href="#u/${esc(u.usuario)}" class="whon"><b>${esc(u.nombre || u.usuario)}</b><small>@${esc(u.usuario)} · ${esc(fdate(p.fecha))}</small></a>${mine ? `<a class="btn ghost" href="#editar/${esc(p.id)}" style="display:grid;place-items:center;text-decoration:none">Editar</a>` : ''}</div>
+ <div class="ph"><div class="car">${pics}</div>${fotos.length > 1 ? `<span class="cnt">${fotos.length} fotos ›</span>` : ''}</div>
+ <div class="stub">${p.campeon ? `<span class="camp">${CUP}Campeón${p.torneo ? ' · ' + esc(p.torneo) : ''}</span>` : ''}${p.titulo ? `<p class="ttl">${esc(p.titulo)}</p>` : ''}<div class="score"><div class="tm">${chip(p.local)}${esc(p.local)}</div><div class="res num">${esc(p.gl)} - ${esc(p.gv)}</div><div class="tm r">${esc(p.visitante)}${chip(p.visitante)}</div></div>
+ ${(p.gol_l || p.gol_v) ? `<div class="gol"><div>${glist(p.gol_l).map(x => `<span>⚽ ${esc(x)}</span>`).join('')}</div><div>${glist(p.gol_v).map(x => `<span>${esc(x)} ⚽</span>`).join('')}</div></div>` : ''}
+ <div class="meta">${p.intl ? `<span class="pill">Internacional${p.pais ? ' · ' + flag(p.pais) + esc(p.pais) : ''}</span>` : ''}<span>${esc(p.estadio)}</span>${p.torneo ? `<span>${esc(p.torneo)}</span>` : ''}${p.con_quien ? `<span>Con ${tagged(p.con_quien)}</span>` : ''}</div>
+ ${p.puntaje ? `<div class="stars" aria-label="${p.puntaje} de 5">${stars(+p.puntaje)}</div>` : ''}
+ ${p.resena ? `<p class="rev">${esc(p.resena)}</p>` : ''}
+ <div class="acts"><button class="ic ${liked ? 'on' : ''}" data-act="like" data-id="${esc(p.id)}" data-n="${nl}" aria-label="Me gusta"><svg viewBox="0 0 24 24" fill="${liked ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg><span class="n">${nl || ''}</span></button>
+ <a class="ic" href="#p/${esc(p.id)}" aria-label="Comentarios"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 5h16v11H9l-5 4z"/></svg>${nc || ''}</a>
+ ${mine ? `<button class="ic ${p.fijado ? 'on' : ''}" data-act="fijar" data-id="${esc(p.id)}">${PIN}${p.fijado ? 'Fijado' : 'Fijar'}</button>` : ''}</div></div></article>`;
+}
+const SEL = '*,autor:profiles(*),likes(count),comentarios(count)';
+async function myLikes(ids) { if (!ids.length) return new Set(); const r = await q(sb.from('likes').select('partido_id').eq('user_id', S.uid).in('partido_id', ids)); return new Set(r.map(x => x.partido_id)); }
+
+/* ---------- inicio ---------- */
+async function vInicio() {
+  const ids = [S.uid, ...S.follows];
+  const feed = await q(sb.from('partidos').select(SEL).in('user_id', ids).order('fecha', { ascending: false }).order('created_at', { ascending: false }).limit(60));
+  const lk = await myLikes(feed.map(p => p.id));
+  const s = stats(S.mine, S.me.club);
+  let sug = '';
+  if (S.follows.size < 3) {
+    const ppl = await q(sb.from('profiles').select('*').neq('id', S.uid).order('created_at', { ascending: false }).limit(8));
+    const nuevos = ppl.filter(u => !S.follows.has(u.id)).slice(0, 4);
+    if (nuevos.length) sug = `<h3>Gente para seguir</h3><div class="ppl" style="margin-bottom:18px">${nuevos.map(personaRow).join('')}</div>`;
+  }
+  return `<section class="hero"><div><h2>${s.n ? `Tu temporada: ${s.n} ${s.n === 1 ? 'partido' : 'partidos'}` : '¿Fuiste a la cancha?'}</h2><p>${s.n ? `${s.est.size} ${s.est.size === 1 ? 'estadio' : 'estadios'} · ${s.goles} goles vistos` : 'Cargá el partido con resultado, fotos y tu reseña.'}</p></div><a class="btn w" href="#cargar" style="display:grid;place-items:center;text-decoration:none">Cargar partido</a></section>
+  ${sug}
+  ${feed.length ? feed.map(p => card(p, { liked: lk.has(p.id) })).join('') : `<div class="empty"><p>Todavía no hay partidos. Cargá el tuyo o seguí a tus amigos.</p></div>`}`;
+}
+
+/* ---------- estadísticas ---------- */
+function stats(ps, club) {
+  const est = new Set(ps.map(p => p.estadio).filter(Boolean));
+  const goles = ps.reduce((s, p) => s + (+p.gl || 0) + (+p.gv || 0), 0);
+  let g = 0, e = 0, d = 0;
+  ps.forEach(p => { if (!club || (p.local !== club && p.visitante !== club)) return; const a = p.local === club ? +p.gl : +p.gv, b = p.local === club ? +p.gv : +p.gl; a > b ? g++ : a < b ? d++ : e++; });
+  const con = ps.filter(p => p.puntaje), pr = con.length ? con.reduce((s, p) => s + +p.puntaje, 0) / con.length : 0;
+  const cg = {}; ps.forEach(p => [...gnames(p.gol_l), ...gnames(p.gol_v)].forEach(n => { cg[n] = (cg[n] || 0) + 1; }));
+  const top = Object.entries(cg).sort((a, b) => b[1] - a[1])[0];
+  const pi = {}; ps.filter(p => (!p.intl || p.pais) && (!club || p.local === club || p.visitante === club)).forEach(p => { const c = p.intl ? p.pais : 'Argentina'; pi[c] = (pi[c] || 0) + 1; });
+  return { n: ps.length, est, goles, g, e, d, pr, top, camp: ps.filter(p => p.campeon).length, paises: Object.entries(pi).sort((a, b) => b[1] - a[1]) };
+}
+
+/* ---------- perfil ---------- */
+async function vPerfil(h, tab) {
+  const u = await q(sb.from('profiles').select('*').eq('usuario', h).maybeSingle());
+  if (!u) return `<div class="empty"><p>No existe el usuario @${esc(h)}.</p></div>`;
+  const mine = u.id === S.uid;
+  const [ps, seg, sig] = await Promise.all([
+    mine ? Promise.resolve(S.mine) : q(sb.from('partidos').select('*').eq('user_id', u.id).order('fecha', { ascending: false })),
+    q(sb.from('follows').select('follower', { count: 'exact', head: true }).eq('followee', u.id)),
+    q(sb.from('follows').select('followee', { count: 'exact', head: true }).eq('follower', u.id)),
+  ]);
+  const s = stats(ps, u.club), sigo = S.follows.has(u.id);
+  const tile = (p) => { const f = (p.fotos || []).find(okUrl); return `<a class="tile" href="#p/${esc(p.id)}" aria-label="${esc(p.local + ' ' + p.gl + ' a ' + p.gv + ' ' + p.visitante)}">${f ? `<img src="${esc(f)}" alt="" loading="lazy">` : tribuna(p.local, p.visitante, seedOf(p.id))}${p.fijado && p.user_id === u.id ? `<i class="pin" style="color:#fff">${PIN}</i>` : ''}${p.campeon ? `<i class="cupt">${CUP}</i>` : ''}<span>${p.titulo ? esc(p.titulo) : `${esc(p.gl)}-${esc(p.gv)} ${esc(p.local.split(' ')[0])}`}</span></a>`; };
+  let body = '';
+  if (tab === 'tags') {
+    const like = '%@' + u.usuario.replace(/[\\%_]/g, '\\$&') + '%';
+    const re = new RegExp('@' + u.usuario.replace(/[.]/g, '\\.') + '(?![a-z0-9_])');
+    const r = (await q(sb.from('partidos').select('*').ilike('con_quien', like).neq('user_id', u.id).order('fecha', { ascending: false }).limit(60))).filter(p => re.test(p.con_quien));
+    body = r.length ? `<div class="grid">${r.map(tile).join('')}</div>` : `<div class="empty"><p>${mine ? 'Cuando un amigo te etiquete en un partido, aparece acá.' : 'Nadie lo etiquetó todavía.'}</p></div>`;
+  } else if (tab === 'stats') {
+    const est = {}; ps.forEach(p => { if (p.estadio) est[p.estadio] = (est[p.estadio] || 0) + 1; }); const el = Object.entries(est).sort((a, b) => b[1] - a[1]);
+    let cmp = '';
+    if (!mine) {
+      const a = stats(S.mine, S.me.club), b = s, mx = (x, y) => Math.max(x, y, 1);
+      const bar = (lbl, x, y, fx = v => v) => `<div><p>${lbl}</p><div class="br">Vos<i style="width:${x / mx(x, y) * 100}%;background:var(--acc)"></i><b>${fx(x)}</b></div><div class="br">${esc((u.nombre || u.usuario).split(' ')[0])}<i style="width:${y / mx(x, y) * 100}%;background:var(--g)"></i><b>${fx(y)}</b></div></div>`;
+      const comunes = [...a.est].filter(e => b.est.has(e));
+      const juntos = S.mine.filter(p => ps.some(x => x.fecha === p.fecha && x.local === p.local && x.visitante === p.visitante));
+      cmp = `<h3>Comparar conmigo</h3><div class="prof cmp">${bar('Partidos', a.n, b.n)}${bar('Estadios distintos', a.est.size, b.est.size)}${bar('Goles vistos', a.goles, b.goles)}${bar('Puntaje promedio', a.pr, b.pr, v => v.toFixed(1))}
+      <div><p>Estadios que conocen los dos</p>${comunes.length ? `<div class="tags">${comunes.map(e => `<span>${esc(e)}</span>`).join('')}</div>` : '<span class="note">Ninguno todavía.</span>'}</div>
+      <div><p>Partidos que vieron en la misma cancha</p>${juntos.length ? `<div class="tags">${juntos.map(p => `<span>${esc(p.local)} ${esc(p.gl)}-${esc(p.gv)} ${esc(p.visitante)}, ${esc(fdate(p.fecha))}</span>`).join('')}</div>` : '<span class="note">Si los dos cargan el mismo partido (misma fecha y equipos), aparece acá.</span>'}</div></div>`;
+    }
+    body = `<div class="prof"><div class="stats" style="margin-top:0"><div><span class="num">${s.n}</span><small>Partidos</small></div><div><span class="num">${s.est.size}</span><small>Estadios</small></div><div><span class="num">${s.goles}</span><small>Goles vistos</small></div><div><span class="num">${s.pr ? s.pr.toFixed(1) : '–'}</span><small>Puntaje</small></div></div>
+    ${u.club && (s.g + s.e + s.d) ? `<div class="rec">Con ${esc(u.club)} en la cancha: <b>${s.g}</b> ganados, <b>${s.e}</b> empatados, <b>${s.d}</b> perdidos</div>` : ''}
+    ${s.camp ? `<div class="rec"><span class="camp" style="margin:0">${CUP}${s.camp} ${s.camp === 1 ? 'vuelta olímpica' : 'vueltas olímpicas'} en la cancha</span></div>` : ''}
+    ${s.top && s.top[1] > 1 ? `<div class="rec">El que más goles ${mine ? 'te' : 'le'} hizo ver: <b>${esc(s.top[0])}</b> (${s.top[1]})</div>` : ''}
+    ${s.paises.length ? `<h3>Países donde ${mine ? 'seguiste' : 'siguió'} ${u.club ? 'a ' + esc(u.club) : 'partidos'}</h3><ul class="lst">${s.paises.map(([c, n]) => `<li><span>${flag(c)}${esc(c)}</span><b>${n} ${n === 1 ? 'partido' : 'partidos'}</b></li>`).join('')}</ul>` : ''}
+    ${el.length ? `<h3>Estadios visitados</h3><ul class="lst">${el.map(([e, n]) => `<li><span>${esc(e)}</span><b>${n}</b></li>`).join('')}</ul>` : ''}</div>${cmp}`;
+  } else {
+    const t = [...ps].sort((a, b) => (b.fijado ? 1 : 0) - (a.fijado ? 1 : 0)).map(tile).join('');
+    body = t ? `<div class="grid">${t}</div>` : mine ? `<div class="empty">${tribuna('Racing Club', 'Boca Juniors', 3).replace('<svg', '<svg style="width:100%;height:140px;border-radius:10px"')}<p>Todavía no cargaste ningún partido.</p><a class="btn" href="#cargar" style="display:inline-grid;place-items:center;text-decoration:none">Cargar mi primer partido</a></div>` : '<div class="empty"><p>Sin partidos todavía.</p></div>';
+  }
+  const base = '#u/' + esc(u.usuario);
+  return `<section class="prof"><div class="ph-h">${av(u)}<div><h2>${esc(u.nombre || u.usuario)}</h2><div class="note" style="margin:2px 0">@${esc(u.usuario)}${u.club ? ` · Hincha de ${esc(u.club)}` : ''}</div>${u.bio ? `<div>${esc(u.bio)}</div>` : ''}<div class="note" style="margin:4px 0 0"><b>${seg}</b> ${seg === 1 ? 'seguidor' : 'seguidores'} · <b>${sig}</b> seguidos</div></div></div>
+  <div class="bar" style="margin-top:14px">${mine ? `<button class="btn sec" data-act="editperfil">Editar perfil</button><a class="btn" href="#cargar" style="display:grid;place-items:center;text-decoration:none">Cargar partido</a>` : `<button class="btn ${sigo ? 'sec' : ''}" data-act="seguir" data-id="${esc(u.id)}">${sigo ? 'Siguiendo' : 'Seguir'}</button>`}</div></section>
+  ${S.editPerfil && mine ? vEditPerfil() : ''}
+  <div class="tabs" role="tablist">${[['partidos', 'Partidos'], ['stats', 'Estadísticas'], ['tags', 'Etiquetado']].map(([k, l]) => `<a role="tab" aria-selected="${tab === k}" class="${tab === k ? 'on' : ''}" href="${base}${k === 'partidos' ? '' : '/' + k}">${l}</a>`).join('')}</div>
+  ${body}`;
+}
+function vEditPerfil() {
+  const p = S.me, f = S.pfoto === undefined ? p.foto_url : S.pfoto;
+  return `<form class="frm" id="fperfil" style="margin-bottom:16px"><h2>Editar perfil</h2>
+  <div class="pfp" id="pfp">${pfpInner(f)}</div>
+  ${perfilCampos(p)}
+  <div class="bar"><button class="btn">Guardar</button><button class="btn ghost" type="button" data-act="cancelperfil">Cancelar</button></div>
+  <button class="btn ghost" type="button" data-act="salir" style="justify-self:start">Cerrar sesión</button></form>`;
+}
+const pfpInner = f => `${av({ ...S.me, foto_url: f && f.preview ? f.preview : f })}<label class="add" style="width:auto;height:44px;padding:0 14px">Cambiar foto<input type="file" accept="image/*" id="fperfoto"></label>${f ? `<button type="button" class="btn ghost" data-act="quitarpfoto">Quitar</button>` : ''}`;
+
+/* ---------- publicación ---------- */
+async function vPost(id) {
+  const [p, cs] = await Promise.all([
+    q(sb.from('partidos').select(SEL).eq('id', id).maybeSingle()),
+    q(sb.from('comentarios').select('*,autor:profiles(*)').eq('partido_id', id).order('created_at')),
+  ]);
+  if (!p) return `<button class="btn sec" data-act="volver">‹ Volver</button><div class="empty"><p>Esta publicación ya no existe.</p></div>`;
+  const lk = await myLikes([p.id]);
+  const puedoBorrar = c => c.user_id === S.uid || p.user_id === S.uid;
+  return `<button class="btn sec" data-act="volver" style="margin-bottom:12px">‹ Volver</button>${card(p, { liked: lk.has(p.id), detalle: true })}
+  <section class="coms"><h3 style="margin:12px 0 4px">Comentarios</h3>
+  ${cs.length ? cs.map(c => `<div class="com">${av(c.autor)}<div><a href="#u/${esc(c.autor?.usuario)}" class="whon"><b>${esc(c.autor?.nombre || c.autor?.usuario)}</b></a> <small>· ${esc(fdate(String(c.created_at).slice(0, 10)))}</small><p>${tagged(c.texto)}</p></div>${puedoBorrar(c) ? `<button class="del" data-act="borrarcom" data-id="${esc(c.id)}">Borrar</button>` : ''}</div>`).join('') : '<p class="note">Todavía no hay comentarios. ¡Sé el primero!</p>'}
+  <form class="cform" id="fcom" data-id="${esc(p.id)}"><textarea name="t" id="ctxt" maxlength="500" required placeholder="Escribí un comentario…" aria-label="Comentario"></textarea><button class="btn">Enviar</button></form></section>`;
+}
+
+/* ---------- amigos ---------- */
+const personaRow = u => { const sg = S.follows.has(u.id); return `<div class="who">${av(u)}<a href="#u/${esc(u.usuario)}" class="whon" style="flex:1"><b>${esc(u.nombre || u.usuario)}</b><small>@${esc(u.usuario)}${u.club ? ' · ' + esc(u.club) : ''}</small></a><button class="btn ${sg ? 'sec' : ''}" data-act="seguir" data-id="${esc(u.id)}">${sg ? 'Siguiendo' : 'Seguir'}</button></div>`; };
+async function buscarGente(t) {
+  const clean = String(t || '').toLowerCase().replace(/[^a-z0-9._ áéíóúüñ]/g, '').trim();
+  let qq = sb.from('profiles').select('*').neq('id', S.uid).limit(30);
+  qq = clean ? qq.or(`usuario.ilike.%${clean}%,nombre.ilike.%${clean}%`) : qq.order('created_at', { ascending: false });
+  return q(qq);
+}
+async function vAmigos() {
+  const ppl = await buscarGente('');
+  return `<h2 style="font-size:32px;margin-bottom:10px">Amigos</h2><label style="margin-bottom:12px">Buscar hinchas<input id="buscar" placeholder="Nombre o usuario" autocomplete="off"></label>
+  <p class="note">Pasales el link de la app a tus amigos para que se creen una cuenta.</p>
+  <div class="ppl" id="ppl">${ppl.map(personaRow).join('') || '<p class="note">Todavía no hay nadie más. ¡Invitá a tus amigos!</p>'}</div>`;
+}
+
+/* ---------- cargar partido ---------- */
+const nuevoDraft = () => ({ titulo: '', intl: false, pais: '', campeon: false, fecha: today(), local: '', visitante: '', gl: '', gv: '', gol_l: '', gol_v: '', estadio: '', torneo: '', con_quien: '', puntaje: 0, resena: '', fotos: [] });
+const fotoSrc = f => f.preview || f.url;
+function vCargar() {
+  const d = S.draft, ed = !!d.id;
+  return `<form class="frm" id="fpart"><h2>${ed ? 'Editar partido' : 'Cargar partido'}</h2>
+  <label>Título (opcional)<input name="titulo" value="${esc(d.titulo)}" maxlength="60" placeholder="ej: El clásico de mi vida"></label>
+  <label>Fecha<input type="date" name="fecha" value="${esc(d.fecha)}" required max="${today()}"></label>
+  <div class="row"><label>Local<input name="local" list="dlteams" value="${esc(d.local)}" required maxlength="60" placeholder="Equipo local"></label><label>Goles<input type="number" name="gl" min="0" max="50" inputmode="numeric" value="${esc(d.gl)}" required></label></div>
+  <div class="row"><label>Visitante<input name="visitante" list="dlteams" value="${esc(d.visitante)}" required maxlength="60" placeholder="Equipo visitante"></label><label>Goles<input type="number" name="gv" min="0" max="50" inputmode="numeric" value="${esc(d.gv)}" required></label></div>
+  <div class="two"><label>Goleadores local<input name="gol_l" value="${esc(d.gol_l)}" maxlength="300" placeholder="ej: Martínez 23', Romero 70'"></label><label>Goleadores visitante<input name="gol_v" value="${esc(d.gol_v)}" maxlength="300" placeholder="Separados por coma"></label></div>
+  <label class="chk"><input type="checkbox" name="campeon" ${d.campeon ? 'checked' : ''}>Salimos campeones en este partido</label>
+  <label class="chk"><input type="checkbox" name="intl" ${d.intl ? 'checked' : ''}>Partido internacional (jugado en otro país)</label>
+  ${d.intl ? `<label>País<input name="pais" list="dlpais" value="${esc(d.pais)}" required maxlength="40" placeholder="ej: Brasil"></label>` : ''}
+  <label>Estadio<input name="estadio" list="dlest" value="${esc(d.estadio)}" required maxlength="80" placeholder="ej: La Bombonera"></label>
+  <div class="two"><label>Torneo<input name="torneo" value="${esc(d.torneo)}" maxlength="60" placeholder="ej: Copa Argentina"></label><label>Con quién fuiste<input name="con_quien" id="conq" autocomplete="off" maxlength="200" value="${esc(d.con_quien)}" placeholder="Escribí @ para etiquetar"><div class="sug" id="sug"></div></label></div>
+  <div><label style="margin-bottom:2px">Puntaje del partido</label><div class="starpick">${[1, 2, 3, 4, 5].map(i => `<button type="button" data-act="star" data-n="${i}" class="${i <= d.puntaje ? 'on' : ''}" aria-label="${i} estrellas">★</button>`).join('')}</div></div>
+  <label>Reseña<textarea name="resena" placeholder="¿Cómo estuvo? El ambiente, los goles, la previa…" maxlength="1000">${esc(d.resena)}</textarea></label>
+  <div><label style="margin-bottom:6px">Fotos (hasta 4)</label><div class="fotos">${d.fotos.map((f, i) => `<div><img src="${esc(fotoSrc(f))}" alt="Foto ${i + 1}"><button type="button" data-act="quitarfoto" data-i="${i}" aria-label="Quitar foto">×</button></div>`).join('')}${d.fotos.length < 4 ? `<label class="add">+ Agregar<input type="file" accept="image/*" multiple id="ffotos"></label>` : ''}</div></div>
+  <div class="bar"><button class="btn" id="bpub">${ed ? 'Guardar cambios' : 'Publicar partido'}</button>${ed ? `<button class="btn ghost" type="button" data-act="borrar">Borrar partido</button>` : ''}</div></form>`;
+}
+function readDraft() {
+  const f = $('#fpart'); if (!f) return; const fd = new FormData(f);
+  for (const k of ['titulo', 'fecha', 'local', 'visitante', 'gl', 'gv', 'gol_l', 'gol_v', 'estadio', 'torneo', 'con_quien', 'resena']) S.draft[k] = fd.get(k) ?? '';
+  S.draft.intl = fd.get('intl') === 'on'; S.draft.campeon = fd.get('campeon') === 'on'; if (fd.has('pais')) S.draft.pais = fd.get('pais') || '';
+}
+const redraw = () => { const y = scrollY; main.innerHTML = vCargar() + datalists(); scrollTo(0, y); };
+
+/* ---------- fotos ---------- */
+async function comp(file, M = 1400, Q = 0.8) {
+  let img; const url = URL.createObjectURL(file);
+  try {
+    try { img = await createImageBitmap(file); } catch (e) { img = new Image(); await new Promise((r, j) => { img.onload = r; img.onerror = j; img.src = url; }); }
+    const w = img.width || img.naturalWidth, h = img.height || img.naturalHeight; if (!w || !h) throw new Error('vacía');
+    const k = Math.min(1, M / Math.max(w, h)), c = document.createElement('canvas'); c.width = Math.round(w * k); c.height = Math.round(h * k);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', Q)); if (!blob) throw new Error('sin blob');
+    return { blob, preview: URL.createObjectURL(blob) };
+  } finally { URL.revokeObjectURL(url); }
+}
+async function subir(blob, nombre) {
+  const path = `${S.uid}/${nombre}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}.jpg`;
+  const { error } = await sb.storage.from('fotos').upload(path, blob, { contentType: 'image/jpeg', cacheControl: '31536000' });
+  if (error) throw error;
+  return sb.storage.from('fotos').getPublicUrl(path).data.publicUrl;
+}
+function pathDe(url) { const m = String(url).split('/storage/v1/object/public/fotos/')[1]; return m && m.startsWith(S.uid + '/') ? decodeURIComponent(m) : null; }
+async function borrarArchivos(urls) { const ps = urls.map(pathDe).filter(Boolean); if (ps.length) await sb.storage.from('fotos').remove(ps).catch(() => {}); }
+
+/* ---------- eventos ---------- */
+document.addEventListener('click', async e => {
+  const g = e.target.closest('[data-go]'); if (g) { e.preventDefault(); go(g.dataset.go === 'perfil' ? 'u/' + (S.me?.usuario || '') : g.dataset.go); return; }
+  const a = e.target.closest('[data-act]');
+  if (!a) { const t = e.target.closest('[data-post]'); if (t && !e.target.closest('button,a,input,textarea,label')) go('p/' + t.dataset.post); return; }
+  const act = a.dataset.act;
+  try {
+    if (act === 'reintentar') boot();
+    else if (act === 'authmodo') vAuth(a.dataset.m);
+    else if (act === 'salir') { await sb.auth.signOut(); location.hash = ''; }
+    else if (act === 'volver') { if (history.length > 1) history.back(); else go('inicio'); }
+    else if (act === 'like') {
+      const id = a.dataset.id, on = !a.classList.contains('on'); let n = +a.dataset.n + (on ? 1 : -1);
+      a.classList.toggle('on', on); a.dataset.n = n; a.querySelector('svg').setAttribute('fill', on ? 'currentColor' : 'none'); a.querySelector('.n').textContent = n || '';
+      if (on) await q(sb.from('likes').insert({ user_id: S.uid, partido_id: id })); else await q(sb.from('likes').delete().eq('user_id', S.uid).eq('partido_id', id));
+    }
+    else if (act === 'seguir') {
+      const id = a.dataset.id, on = !S.follows.has(id); a.disabled = true;
+      if (on) await q(sb.from('follows').insert({ follower: S.uid, followee: id })); else await q(sb.from('follows').delete().eq('follower', S.uid).eq('followee', id));
+      on ? S.follows.add(id) : S.follows.delete(id);
+      document.querySelectorAll(`[data-act="seguir"][data-id="${CSS.escape(id)}"]`).forEach(b => { b.textContent = on ? 'Siguiendo' : 'Seguir'; b.classList.toggle('sec', on); b.disabled = false; });
+    }
+    else if (act === 'fijar') {
+      const p = S.mine.find(x => x.id === a.dataset.id); if (!p) return;
+      if (!p.fijado && S.mine.filter(x => x.fijado).length >= 3) { toast('Podés fijar hasta 3 partidos'); return; }
+      await q(sb.from('partidos').update({ fijado: !p.fijado }).eq('id', p.id)); p.fijado = !p.fijado;
+      toast(p.fijado ? 'Fijado arriba en tu perfil' : 'Partido desfijado'); route();
+    }
+    else if (act === 'star') { readDraft(); S.draft.puntaje = +a.dataset.n; redraw(); }
+    else if (act === 'quitarfoto') { readDraft(); S.draft.fotos.splice(+a.dataset.i, 1); redraw(); }
+    else if (act === 'tag') { const i = $('#conq'); if (!i) return; const c = i.selectionStart, pre = i.value.slice(0, c).replace(/@([a-z0-9._]*)$/i, '@' + a.dataset.u + ' '); i.value = pre + i.value.slice(c); i.focus(); i.setSelectionRange(pre.length, pre.length); $('#sug').innerHTML = ''; }
+    else if (act === 'borrar') {
+      if (!a.dataset.ok) { a.dataset.ok = '1'; a.textContent = 'Tocá de nuevo para borrar'; a.style.borderColor = 'var(--acc)'; a.style.color = 'var(--acc)'; return; }
+      const id = S.draft.id, fotos = (S.mine.find(x => x.id === id) || {}).fotos || [];
+      await q(sb.from('partidos').delete().eq('id', id)); await borrarArchivos(fotos); await loadMine();
+      toast('Partido borrado'); go('u/' + S.me.usuario);
+    }
+    else if (act === 'editperfil') { S.pfoto = undefined; S.editPerfil = true; route(); }
+    else if (act === 'cancelperfil') { S.pfoto = undefined; S.editPerfil = false; route(); }
+    else if (act === 'quitarpfoto') { S.pfoto = ''; $('#pfp').innerHTML = pfpInner(''); }
+    else if (act === 'borrarcom') { await q(sb.from('comentarios').delete().eq('id', a.dataset.id)); route(); }
+  } catch (err) { fail(err); route(); }
+});
+
+document.addEventListener('submit', async e => {
+  e.preventDefault(); const f = e.target, fd = new FormData(f), btn = f.querySelector('button:not([type=button])');
+  const busy = on => { if (btn) { btn.disabled = on; btn.style.opacity = on ? .6 : 1; } };
+  busy(true);
+  try {
+    if (f.id === 'fauth') {
+      const modo = f.dataset.modo, email = String(fd.get('email')).trim(), pass = String(fd.get('pass') || '');
+      if (modo === 'crear') {
+        const { data, error } = await sb.auth.signUp({ email, password: pass });
+        if (error) throw error;
+        if (!data.session) vAuth('entrar', 'Te mandamos un mail para confirmar la cuenta. Confirmala y después entrá.');
+      } else if (modo === 'olvide') {
+        const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
+        if (error) throw error; vAuth('entrar', 'Si el mail tiene cuenta, te llegó un link para cambiar la contraseña.');
+      } else {
+        const { error } = await sb.auth.signInWithPassword({ email, password: pass });
+        if (error) throw error;
+      }
+    }
+    else if (f.id === 'fclave') {
+      const { error } = await sb.auth.updateUser({ password: String(fd.get('pass')) }); if (error) throw error;
+      S.recovery = false; toast('Contraseña cambiada'); boot();
+    }
+    else if (f.id === 'fperfil') {
+      const row = { id: S.uid, usuario: String(fd.get('usuario') || '').trim().toLowerCase().replace(/^@/, ''), nombre: String(fd.get('nombre') || '').trim(), club: String(fd.get('club') || '').trim(), bio: String(fd.get('bio') || '').trim() };
+      if (S.pfoto !== undefined) {
+        if (S.pfoto && S.pfoto.blob) row.foto_url = await subir(S.pfoto.blob, 'perfil'); else row.foto_url = '';
+        if (S.me?.foto_url) await borrarArchivos([S.me.foto_url]);
+      }
+      const { data, error } = await sb.from('profiles').upsert(row).select().single();
+      if (error) { if (error.code === '23505') { toast('Ese usuario ya está en uso. Probá con otro.'); busy(false); return; } throw error; }
+      const nuevo = !!f.dataset.nuevo; S.me = data; S.pfoto = undefined; S.editPerfil = false;
+      if (nuevo) { location.hash = 'amigos'; boot(); } else { $('#st').textContent = '@' + S.me.usuario; toast('Perfil guardado'); go('u/' + S.me.usuario); }
+    }
+    else if (f.id === 'fcom') {
+      const t = String(fd.get('t') || '').trim(); if (!t) { busy(false); return; }
+      await q(sb.from('comentarios').insert({ partido_id: f.dataset.id, user_id: S.uid, texto: t })); route();
+    }
+    else if (f.id === 'fpart') {
+      readDraft(); const d = S.draft;
+      toast(d.fotos.some(x => x.blob) ? 'Subiendo fotos…' : 'Guardando…');
+      const urls = []; for (const x of d.fotos) urls.push(x.blob ? await subir(x.blob, 'partido') : x.url);
+      const row = { user_id: S.uid, fecha: d.fecha, local: d.local.trim(), visitante: d.visitante.trim(), gl: Math.max(0, parseInt(d.gl) || 0), gv: Math.max(0, parseInt(d.gv) || 0), gol_l: d.gol_l.trim(), gol_v: d.gol_v.trim(), estadio: d.estadio.trim(), torneo: d.torneo.trim(), con_quien: d.con_quien.trim(), puntaje: d.puntaje || 0, resena: d.resena.trim(), titulo: d.titulo.trim(), intl: !!d.intl, pais: d.intl ? (d.pais || '').trim() : '', campeon: !!d.campeon, fotos: urls };
+      let id = d.id;
+      if (id) { const viejas = (S.mine.find(x => x.id === id) || {}).fotos || []; await q(sb.from('partidos').update(row).eq('id', id)); await borrarArchivos(viejas.filter(u => !urls.includes(u))); }
+      else id = (await q(sb.from('partidos').insert(row).select('id').single())).id;
+      await loadMine(); toast(d.id ? 'Cambios guardados' : '¡Partido publicado!'); go('p/' + id);
+    }
+  } catch (err) {
+    const m = String(err?.message || '');
+    fail(err, /Invalid login/i.test(m) ? 'Mail o contraseña incorrectos.' : /already registered/i.test(m) ? 'Ese mail ya tiene cuenta. Entrá con tu contraseña.' : /Password should/i.test(m) ? 'La contraseña tiene que tener al menos 6 caracteres.' : /rate limit/i.test(m) ? 'Demasiados intentos. Esperá un rato y probá de nuevo.' : undefined);
+  }
+  busy(false);
+});
+
+let tBus, tSug;
+document.addEventListener('input', e => {
+  if (e.target.id === 'buscar') { clearTimeout(tBus); const v = e.target.value; tBus = setTimeout(async () => { try { const r = await buscarGente(v); const b = $('#ppl'); if (b) b.innerHTML = r.map(personaRow).join('') || '<p class="note">Nadie con ese nombre.</p>'; } catch (err) { fail(err); } }, 300); }
+  if (e.target.id === 'conq') {
+    clearTimeout(tSug); const i = e.target, m = i.value.slice(0, i.selectionStart).match(/@([a-z0-9._]*)$/i), b = $('#sug');
+    if (!m) { b.innerHTML = ''; return; }
+    tSug = setTimeout(async () => { try { const qv = m[1].toLowerCase().replace(/[\\%_]/g, '\\$&'); const r = await q(sb.from('profiles').select('*').neq('id', S.uid).ilike('usuario', qv + '%').limit(5)); r.sort((x, y) => (S.follows.has(y.id) ? 1 : 0) - (S.follows.has(x.id) ? 1 : 0)); b.innerHTML = r.map(u => `<button type="button" data-act="tag" data-u="${esc(u.usuario)}">${av(u)}@${esc(u.usuario)}</button>`).join(''); } catch (err) { } }, 200);
+  }
+});
+
+document.addEventListener('change', async e => {
+  if (e.target.id === 'fperfoto') { const f = e.target.files?.[0]; if (!f) return; try { S.pfoto = await comp(f, 500, .8); $('#pfp').innerHTML = pfpInner(S.pfoto); toast('Tocá Guardar para usar esta foto'); } catch (err) { toast('No pude abrir esa foto. Probá con una captura de pantalla de la foto.'); } return; }
+  if (e.target.name === 'local' && e.target.form?.id === 'fpart') { const es = e.target.form.estadio, c = CASA[e.target.value.trim()]; if (es && c && (!es.value || es.dataset.auto)) { es.value = c; es.dataset.auto = '1'; } return; }
+  if (e.target.name === 'intl' && e.target.form?.id === 'fpart') { readDraft(); redraw(); return; }
+  if (e.target.id !== 'ffotos') return;
+  readDraft(); const files = [...(e.target.files || [])].slice(0, 4 - S.draft.fotos.length); if (!files.length) return;
+  toast('Preparando fotos…'); let mal = 0;
+  for (const f of files) { try { S.draft.fotos.push(await comp(f)); } catch (err) { mal++; } }
+  redraw(); if (mal) toast(mal === files.length ? 'No pude abrir esa foto. Si es de iPhone (HEIC), probá con una captura de pantalla.' : 'Una de las fotos no se pudo abrir.');
+});
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+})();
