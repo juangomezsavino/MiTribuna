@@ -85,7 +85,7 @@ function route() {
   document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x.dataset.go === navOn));
   const done = () => { if (tok !== S.tok) return false; const y = S.scroll[h]; scrollTo(0, (v === 'inicio' || v === 'u') && y ? y : 0); return true; };
   const run = async (fn) => { loading(); try { const html = await fn(); if (tok !== S.tok) return; main.innerHTML = html + datalists(); done(); } catch (e) { if (tok === S.tok) { fail(e); main.innerHTML = `<div class="empty"><p>No se pudo cargar.</p><p class="note">Detalle: ${esc(e?.message || e?.code || e)}</p><button class="btn" data-act="reintentar">Reintentar</button></div>`; } } };
-  if (v === 'cargar') { S.draft = nuevoDraft(); main.innerHTML = vCargar() + datalists(); scrollTo(0, 0); }
+  if (v === 'cargar') { S.busq = null; S.draft = nuevoDraft(); main.innerHTML = vCargar() + datalists(); scrollTo(0, 0); }
   else if (v === 'editar') { const p = S.mine.find(x => x.id === a); if (!p) { location.hash = 'inicio'; return; } S.draft = { ...p, fotos: p.fotos.map(url => ({ url })) }; main.innerHTML = vCargar() + datalists(); scrollTo(0, 0); }
   else if (v === 'amigos') run(vAmigos);
   else if (v === 'u') run(() => vPerfil(a, b || 'partidos'));
@@ -288,6 +288,7 @@ function vCargar() {
   return `<form class="frm" id="fpart"><h2>${ed ? 'Editar partido' : 'Cargar partido'}</h2>
   <label>Título (opcional)<input name="titulo" value="${esc(d.titulo)}" maxlength="60" placeholder="ej: El clásico de mi vida"></label>
   <label>Fecha<input type="date" name="fecha" value="${esc(d.fecha)}" required max="${today()}"></label>
+  <div class="busq"><button type="button" class="btn sec" data-act="buscarp" style="width:100%">Buscar los partidos de esa fecha</button>${S.busq ? busqHTML() : ''}</div>
   <div class="row"><label>Local<input name="local" list="dlteams" value="${esc(d.local)}" required maxlength="60" placeholder="Equipo local"></label><label>Goles<input type="number" name="gl" min="0" max="50" inputmode="numeric" value="${esc(d.gl)}" required></label></div>
   <div class="row"><label>Visitante<input name="visitante" list="dlteams" value="${esc(d.visitante)}" required maxlength="60" placeholder="Equipo visitante"></label><label>Goles<input type="number" name="gv" min="0" max="50" inputmode="numeric" value="${esc(d.gv)}" required></label></div>
   <div class="two"><label>Goleadores local<input name="gol_l" value="${esc(d.gol_l)}" maxlength="300" placeholder="ej: Martínez 23', Romero 70'"></label><label>Goleadores visitante<input name="gol_v" value="${esc(d.gol_v)}" maxlength="300" placeholder="Separados por coma"></label></div>
@@ -307,6 +308,47 @@ function readDraft() {
   S.draft.intl = fd.get('intl') === 'on'; S.draft.campeon = fd.get('campeon') === 'on'; if (fd.has('pais')) S.draft.pais = fd.get('pais') || '';
 }
 const redraw = () => { const y = scrollY; main.innerHTML = vCargar() + datalists(); scrollTo(0, y); };
+
+/* ---------- buscar partido en API-Football ---------- */
+const ARG = new Set(EQ.slice(0, 30).map(x => x[0]));
+const kn = t => norm(t).replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ').trim();
+const ALIAS = { 'estudiantes lp': 'Estudiantes de La Plata', 'estudiantes de la plata': 'Estudiantes de La Plata', 'estudiantes rio cuarto': 'Estudiantes de Río Cuarto', 'newells old boys': "Newell's Old Boys", 'velez sarsfield': 'Vélez Sarsfield', 'talleres cordoba': 'Talleres', 'argentinos jrs': 'Argentinos Juniors', 'gimnasia lp': 'Gimnasia de La Plata', 'gimnasia la plata': 'Gimnasia de La Plata', 'gimnasia mendoza': 'Gimnasia de Mendoza', 'union santa fe': 'Unión', 'sarmiento junin': 'Sarmiento de Junín', 'central cordoba de santiago': 'Central Córdoba', 'instituto cordoba': 'Instituto', 'independ rivadavia': 'Independiente Rivadavia', 'belgrano cordoba': 'Belgrano', 'racing club': 'Racing Club', 'boca juniors': 'Boca Juniors', 'river plate': 'River Plate' };
+const KN = new Map(LISTA.map(n => [kn(n), n]));
+const apiTeam = n => KN.get(kn(n)) || ALIAS[kn(n)] || n;
+const esArg = r => r.pais_liga === 'Argentina' || ARG.has(apiTeam(r.local)) || ARG.has(apiTeam(r.visitante));
+function busqLista() {
+  const f = kn(S.bfil || ''); let l = S.busq || [];
+  l = f ? l.filter(r => kn(r.local + ' ' + r.visitante + ' ' + r.torneo).includes(f)) : l.filter(esArg);
+  return l.sort((a, b) => (b.pais_liga === 'Argentina') - (a.pais_liga === 'Argentina') || a.hora.localeCompare(b.hora)).slice(0, 40)
+    .map(r => `<button type="button" class="conv" data-act="elegirp" data-id="${esc(r.id)}" style="width:100%;border:1.5px solid var(--line);text-align:left"><div><b>${esc(apiTeam(r.local))} ${r.gl ?? '-'} - ${r.gv ?? '-'} ${esc(apiTeam(r.visitante))}</b><small>${esc(r.torneo)} · ${esc(r.hora)} · ${esc(r.estadio)}</small></div></button>`).join('')
+    || `<p class="note">${f ? 'Ningún partido con ese nombre ese día.' : 'Ese día no hubo partidos de equipos argentinos. Escribí un equipo para buscar otros.'}</p>`;
+}
+const busqHTML = () => `<div style="margin-top:10px"><input id="bfiltro" value="${esc(S.bfil || '')}" placeholder="Filtrar por equipo (ej: Boca)" autocomplete="off" style="margin-bottom:8px"><div id="busqlist">${busqLista()}</div></div>`;
+async function llamarApi(body) {
+  const { data, error } = await sb.functions.invoke('partidos', { body });
+  if (error) { let m = error.message; try { const j = await error.context.json(); m = j.error || m; } catch (e) { } throw new Error(m); }
+  if (data?.error) throw new Error(data.error);
+  return data;
+}
+async function buscarPartidos(btn) {
+  readDraft(); if (!S.draft.fecha) { toast('Elegí primero la fecha'); return; }
+  btn.disabled = true; btn.textContent = 'Buscando…';
+  try { const d = await llamarApi({ fecha: S.draft.fecha }); S.busq = d.partidos || []; S.bfil = ''; redraw(); }
+  catch (e) { btn.disabled = false; btn.textContent = 'Buscar los partidos de esa fecha'; toast('No pude buscar: ' + e.message); console.error(e); }
+}
+async function elegirPartido(id, btn) {
+  btn.disabled = true; btn.style.opacity = .6;
+  try {
+    const { partido: p, goles } = await llamarApi({ id: +id });
+    readDraft(); const d = S.draft, loc = apiTeam(p.local), vis = apiTeam(p.visitante);
+    const g = l => goles.filter(x => x.equipo === l).map(x => `${x.jugador}${x.minuto ? ' ' + x.minuto + "'" : ''}${/own/i.test(x.tipo) ? ' (e/c)' : /penalty/i.test(x.tipo) ? ' (p)' : ''}`).join(', ');
+    Object.assign(d, { local: loc, visitante: vis, gl: p.gl ?? '', gv: p.gv ?? '', gol_l: g('L'), gol_v: g('V'), torneo: p.torneo });
+    const neutral = /copa argentina|supercopa|trofeo|final/i.test(p.torneo);
+    d.estadio = CASA[loc] && ARG.has(loc) && !neutral ? CASA[loc] : p.estadio;
+    if (!ARG.has(loc) && p.pais_liga !== 'Argentina' && loc !== 'Argentina') { d.intl = true; }
+    S.busq = null; redraw(); toast(d.intl && !d.pais ? 'Listo. Completá el país donde se jugó.' : 'Listo. Revisá los datos y agregá tus fotos.');
+  } catch (e) { btn.disabled = false; btn.style.opacity = 1; toast('No pude traer el partido: ' + e.message); console.error(e); }
+}
 
 /* ---------- fotos ---------- */
 async function comp(file, M = 1400, Q = 0.8) {
@@ -357,6 +399,8 @@ document.addEventListener('click', async e => {
       await q(sb.from('partidos').update({ fijado: !p.fijado }).eq('id', p.id)); p.fijado = !p.fijado;
       toast(p.fijado ? 'Fijado arriba en tu perfil' : 'Partido desfijado'); route();
     }
+    else if (act === 'buscarp') await buscarPartidos(a);
+    else if (act === 'elegirp') await elegirPartido(a.dataset.id, a);
     else if (act === 'star') { readDraft(); S.draft.puntaje = +a.dataset.n; redraw(); }
     else if (act === 'quitarfoto') { readDraft(); S.draft.fotos.splice(+a.dataset.i, 1); redraw(); }
     else if (act === 'tag') { const i = $('#conq'); if (!i) return; const c = i.selectionStart, pre = i.value.slice(0, c).replace(/@([a-z0-9._]*)$/i, '@' + a.dataset.u + ' '); i.value = pre + i.value.slice(c); i.focus(); i.setSelectionRange(pre.length, pre.length); $('#sug').innerHTML = ''; }
@@ -442,6 +486,7 @@ document.addEventListener('submit', async e => {
 
 let tBus, tSug;
 document.addEventListener('input', e => {
+  if (e.target.id === 'bfiltro') { S.bfil = e.target.value; $('#busqlist').innerHTML = busqLista(); return; }
   if (e.target.id === 'buscar') { clearTimeout(tBus); const v = e.target.value; tBus = setTimeout(async () => { try { const r = await buscarGente(v); const b = $('#ppl'); if (b) b.innerHTML = r.map(personaRow).join('') || '<p class="note">Nadie con ese nombre.</p>'; } catch (err) { fail(err); } }, 300); }
   if (e.target.id === 'conq') {
     clearTimeout(tSug); const i = e.target, m = i.value.slice(0, i.selectionStart).match(/@([a-z0-9._]*)$/i), b = $('#sug');
@@ -453,6 +498,7 @@ document.addEventListener('input', e => {
 document.addEventListener('change', async e => {
   if (e.target.id === 'fperfoto') { const f = e.target.files?.[0]; if (!f) return; try { S.pfoto = await comp(f, 500, .8); $('#pfp').innerHTML = pfpInner(S.pfoto); toast('Tocá Guardar para usar esta foto'); } catch (err) { toast('No pude abrir esa foto. Probá con una captura de pantalla de la foto.'); } return; }
   if (e.target.name === 'local' && e.target.form?.id === 'fpart') { const es = e.target.form.estadio, c = CASA[e.target.value.trim()]; if (es && c && (!es.value || es.dataset.auto)) { es.value = c; es.dataset.auto = '1'; } return; }
+  if (e.target.name === 'fecha' && e.target.form?.id === 'fpart' && S.busq) { readDraft(); S.busq = null; redraw(); return; }
   if (e.target.name === 'intl' && e.target.form?.id === 'fpart') { readDraft(); redraw(); return; }
   if (e.target.id !== 'ffotos') return;
   readDraft(); const files = [...(e.target.files || [])].slice(0, 4 - S.draft.fotos.length); if (!files.length) return;
