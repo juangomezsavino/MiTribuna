@@ -115,6 +115,7 @@ function card(p, opts = {}) {
  <div class="acts"><button class="ic ${liked ? 'on' : ''}" data-act="like" data-id="${esc(p.id)}" data-n="${nl}" aria-label="Me gusta"><svg viewBox="0 0 24 24" fill="${liked ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg><span class="n">${nl || ''}</span></button>
  <a class="ic" href="#p/${esc(p.id)}" aria-label="Comentarios"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 5h16v11H9l-5 4z"/></svg>${nc || ''}</a>
  <button class="ic" data-act="compartir" data-id="${esc(p.id)}" aria-label="Compartir"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12M7 8l5-5 5 5M5 14v6h14v-6"/></svg>Compartir</button>
+ ${mine ? `<button class="ic" data-act="historia" data-id="${esc(p.id)}" aria-label="Historia de Instagram"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="3" width="16" height="18" rx="4"/><circle cx="12" cy="12" r="3.5"/><circle cx="16.5" cy="7" r="1" fill="currentColor"/></svg>Historia</button>` : ''}
  ${mine ? `<button class="ic ${p.fijado ? 'on' : ''}" data-act="fijar" data-id="${esc(p.id)}">${PIN}${p.fijado ? 'Fijado' : 'Fijar'}</button>` : ''}</div></div></article>`;
 }
 const SEL = '*,autor:profiles!partidos_user_id_fkey(*),likes(count),comentarios(count)';
@@ -263,6 +264,66 @@ async function compartir(id) {
   <p class="note" style="margin:6px 0 0">Mandarla por mensaje a:</p>
   ${ppl.length ? `<div class="ppl">${ppl.map(u => `<div class="who">${av(u)}<span class="whon" style="flex:1"><b>${esc(u.nombre || u.usuario)}</b><small>@${esc(u.usuario)}</small></span><button class="btn sec" data-act="enviarpost" data-id="${esc(id)}" data-u="${esc(u.id)}">Enviar</button></div>`).join('')}</div>` : '<p class="note">Cuando sigas a alguien, vas a poder mandársela por mensaje.</p>'}
   <button class="btn ghost" data-act="cerrarov">Cerrar</button></div>`);
+}
+
+/* ---------- imagen para historias ---------- */
+const cargarImg = src => new Promise((r, j) => { const i = new Image(); i.crossOrigin = 'anonymous'; i.onload = () => r(i); i.onerror = j; i.src = src; });
+function cubrir(ctx, img, x, y, w, h) { const k = Math.max(w / img.width, h / img.height), iw = img.width * k, ih = img.height * k; ctx.drawImage(img, x + (w - iw) / 2, y + (h - ih) / 2, iw, ih); }
+function ajustar(ctx, t, maxW, size, peso = 800, fam = '"Barlow Condensed"') { let s = size; do { ctx.font = `${peso} ${s}px ${fam}`; s -= 2; } while (ctx.measureText(t).width > maxW && s > 20); }
+function rrect(ctx, x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
+async function crearHistoria(p) {
+  const W = 1080, H = 1920, c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d');
+  try { await Promise.all(['800 100px "Barlow Condensed"', 'italic 800 100px "Barlow Condensed"', '600 40px Barlow'].map(f => document.fonts.load(f))); } catch (e) { }
+  x.fillStyle = '#0b5d36'; x.fillRect(0, 0, W, H);
+  const foto = (p.fotos || []).find(okUrl);
+  let img = null;
+  const dib = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(tribuna(p.local, p.visitante, seedOf(p.id)).replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="810"'));
+  if (foto) { try { img = await cargarImg(foto); } catch (e) { } }
+  if (!img) { try { img = await cargarImg(dib); } catch (e) { } }
+  if (img) cubrir(x, img, 0, 0, W, 1250);
+  let g = x.createLinearGradient(0, 700, 0, 1320); g.addColorStop(0, 'rgba(11,93,54,0)'); g.addColorStop(1, 'rgba(11,93,54,1)'); x.fillStyle = g; x.fillRect(0, 700, W, 620);
+  g = x.createLinearGradient(0, 0, 0, 260); g.addColorStop(0, 'rgba(0,0,0,.55)'); g.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = g; x.fillRect(0, 0, W, 260);
+  // logo
+  x.fillStyle = '#fff'; rrect(x, 70, 92, 84, 54, 8); x.fill(); x.strokeStyle = '#e2412b'; x.lineWidth = 7; x.beginPath(); x.arc(104, 119, 15, 0, 7); x.stroke();
+  x.font = 'italic 800 64px "Barlow Condensed"'; x.fillStyle = '#fff'; x.textBaseline = 'middle'; x.fillText('MiTribuna', 172, 121);
+  // entrada
+  const top = 1140, L = 60, Wc = W - 120; let y = top;
+  x.fillStyle = '#ffffff'; rrect(x, L, top, Wc, 700, 36); x.fill();
+  x.fillStyle = '#0b5d36'; x.beginPath(); x.arc(L, top + 250, 30, 0, 7); x.arc(L + Wc, top + 250, 30, 0, 7); x.fill();
+  x.setLineDash([14, 12]); x.strokeStyle = '#c9d3cc'; x.lineWidth = 4; x.beginPath(); x.moveTo(L + 40, top + 250); x.lineTo(L + Wc - 40, top + 250); x.stroke(); x.setLineDash([]);
+  const ordenados = [...S.mine].sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)) || String(a.created_at).localeCompare(String(b.created_at)));
+  const n = ordenados.findIndex(m => m.id === p.id) + 1;
+  x.textAlign = 'center'; x.fillStyle = '#e2412b'; x.font = '800 44px "Barlow Condensed"';
+  x.fillText((p.campeon ? '🏆 CAMPEÓN · ' : '') + (n ? `MI PARTIDO N.º ${n} EN LA CANCHA` : 'FUI A LA CANCHA'), W / 2, top + 70);
+  x.fillStyle = '#14201a'; ajustar(x, p.titulo || `${p.local} vs ${p.visitante}`, Wc - 100, 72); x.fillText(p.titulo || `${p.local} vs ${p.visitante}`, W / 2, top + 150);
+  x.fillStyle = '#5b6b61'; ajustar(x, `${p.estadio} · ${fdate(p.fecha)}`, Wc - 100, 40, 600, 'Barlow'); x.fillText(`${p.estadio} · ${fdate(p.fecha)}`, W / 2, top + 212);
+  // marcador
+  y = top + 400; const chip = (cx, n) => { const [a, b] = tc(n); x.fillStyle = a; rrect(x, cx - 22, y - 120, 22, 40, 4); x.fill(); x.fillStyle = b; rrect(x, cx, y - 120, 22, 40, 4); x.fill(); };
+  x.fillStyle = '#14201a'; x.font = '800 170px "Barlow Condensed"'; x.fillText(`${p.gl} - ${p.gv}`, W / 2, y);
+  x.font = '800 46px "Barlow Condensed"';
+  const nom = (t, cx) => { ajustar(x, t.toUpperCase(), 250, 46); x.fillText(t.toUpperCase(), cx, y); };
+  chip(L + 160, p.local); chip(L + Wc - 160, p.visitante); x.fillStyle = '#14201a'; nom(p.local, L + 160); nom(p.visitante, L + Wc - 160);
+  // goleadores
+  x.font = '600 34px Barlow'; x.fillStyle = '#3d4b42';
+  const gl = glist(p.gol_l), gv = glist(p.gol_v), filas = Math.min(3, Math.max(gl.length, gv.length));
+  for (let i = 0; i < filas; i++) { x.textAlign = 'left'; if (gl[i]) { ajustar(x, '⚽ ' + gl[i], Wc / 2 - 70, 34, 600, 'Barlow'); x.fillText('⚽ ' + gl[i], L + 50, y + 90 + i * 48); } x.textAlign = 'right'; if (gv[i]) { ajustar(x, gv[i] + ' ⚽', Wc / 2 - 70, 34, 600, 'Barlow'); x.fillText(gv[i] + ' ⚽', L + Wc - 50, y + 90 + i * 48); } }
+  if (p.puntaje) { x.textAlign = 'center'; x.fillStyle = '#f2b705'; x.font = '48px sans-serif'; x.fillText('★'.repeat(p.puntaje) + '☆'.repeat(5 - p.puntaje), W / 2, top + 650); }
+  x.textAlign = 'center'; x.fillStyle = '#ffffff'; x.font = '600 38px Barlow'; x.fillText('@' + S.me.usuario + ' en MiTribuna', W / 2, 1880 - 20);
+  return new Promise(r => c.toBlob(b => r(b), 'image/png'));
+}
+async function historia(id, btn) {
+  const p = S.mine.find(m => m.id === id); if (!p) return;
+  btn.disabled = true; const t = btn.lastChild.textContent; btn.lastChild.textContent = 'Armando…';
+  try {
+    const blob = await crearHistoria(p); if (!blob) throw new Error('sin imagen');
+    const file = new File([blob], `mitribuna-${p.fecha}.png`, { type: 'image/png' }), url = URL.createObjectURL(blob);
+    S.historia = { file, url };
+    const puede = navigator.canShare && navigator.canShare({ files: [file] });
+    ov(`<div class="sheet" style="text-align:center"><h3>Tu historia</h3><img src="${url}" alt="Imagen para la historia" style="width:100%;max-width:300px;margin:0 auto;border-radius:12px;display:block">
+    <div class="bar" style="justify-content:center">${puede ? `<button class="btn" data-act="sharehist">Compartir en Instagram</button>` : ''}<a class="btn ${puede ? 'sec' : ''}" href="${url}" download="mitribuna-${esc(p.fecha)}.png" style="display:grid;place-items:center;text-decoration:none">Descargar</a></div>
+    <p class="note" style="margin:0">${puede ? 'En Instagram elegí "Historia".' : 'Descargala y subila como historia desde Instagram.'}</p><button class="btn ghost" data-act="cerrarov">Cerrar</button></div>`);
+  } catch (e) { fail(e, 'No pude armar la imagen. Probá de nuevo.'); }
+  btn.disabled = false; btn.lastChild.textContent = t;
 }
 
 /* ---------- amigos ---------- */
@@ -416,6 +477,8 @@ document.addEventListener('click', async e => {
     else if (act === 'cancelperfil') { S.pfoto = undefined; S.editPerfil = false; route(); }
     else if (act === 'quitarpfoto') { S.pfoto = ''; $('#pfp').innerHTML = pfpInner(''); }
     else if (act === 'compartir') await compartir(a.dataset.id);
+    else if (act === 'historia') await historia(a.dataset.id, a);
+    else if (act === 'sharehist') { try { await navigator.share({ files: [S.historia.file], title: 'MiTribuna' }); } catch (err) { } }
     else if (act === 'cerrarov') closeOv();
     else if (act === 'copiarlink') { try { await navigator.clipboard.writeText(postUrl(a.dataset.id)); toast('Link copiado'); } catch (err) { prompt('Copiá este link:', postUrl(a.dataset.id)); } }
     else if (act === 'sharenativo') { try { await navigator.share({ title: 'MiTribuna', text: 'Mirá este partido en MiTribuna', url: postUrl(a.dataset.id) }); closeOv(); } catch (err) { } }
