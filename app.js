@@ -274,27 +274,29 @@ function rrect(ctx, x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.
 async function crearHistoria(p) {
   const W = 1080, H = 1920, c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d');
   try { await Promise.all(['800 100px "Barlow Condensed"', 'italic 800 100px "Barlow Condensed"', '600 40px Barlow'].map(f => document.fonts.load(f))); } catch (e) { }
-  x.fillStyle = '#0b5d36'; x.fillRect(0, 0, W, H);
+  const hx = h => { h = h.replace('#', ''); return [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16)); };
+  const [c1, c2] = S.me.club && TEAMS[S.me.club] ? TEAMS[S.me.club] : ['#0b5d36', '#ffffff'];
+  const BG = c1 === '#ffffff' ? c2 : c1, AC = c1 === '#ffffff' ? '#ffffff' : c2, [r0, g0, b0] = hx(BG);
+  x.fillStyle = BG; x.fillRect(0, 0, W, H);
   const foto = (p.fotos || []).find(okUrl);
   let img = null;
   const dib = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(tribuna(p.local, p.visitante, seedOf(p.id)).replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="810"'));
   if (foto) { try { img = await cargarImg(foto); } catch (e) { } }
   if (!img) { try { img = await cargarImg(dib); } catch (e) { } }
   if (img) cubrir(x, img, 0, 0, W, 1250);
-  let g = x.createLinearGradient(0, 700, 0, 1320); g.addColorStop(0, 'rgba(11,93,54,0)'); g.addColorStop(1, 'rgba(11,93,54,1)'); x.fillStyle = g; x.fillRect(0, 700, W, 620);
+  let g = x.createLinearGradient(0, 700, 0, 1320); g.addColorStop(0, `rgba(${r0},${g0},${b0},0)`); g.addColorStop(1, `rgba(${r0},${g0},${b0},1)`); x.fillStyle = g; x.fillRect(0, 700, W, 620);
   g = x.createLinearGradient(0, 0, 0, 260); g.addColorStop(0, 'rgba(0,0,0,.55)'); g.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = g; x.fillRect(0, 0, W, 260);
   // logo
-  x.fillStyle = '#fff'; rrect(x, 70, 92, 84, 54, 8); x.fill(); x.strokeStyle = '#e2412b'; x.lineWidth = 7; x.beginPath(); x.arc(104, 119, 15, 0, 7); x.stroke();
+  x.fillStyle = '#fff'; rrect(x, 70, 92, 84, 54, 8); x.fill(); x.strokeStyle = BG; x.lineWidth = 7; x.beginPath(); x.arc(104, 119, 15, 0, 7); x.stroke();
   x.font = 'italic 800 64px "Barlow Condensed"'; x.fillStyle = '#fff'; x.textBaseline = 'middle'; x.fillText('MiTribuna', 172, 121);
   // entrada
   const top = 1140, L = 60, Wc = W - 120; let y = top;
+  x.fillStyle = AC; x.fillRect(0, 1060, W, 44);
   x.fillStyle = '#ffffff'; rrect(x, L, top, Wc, 700, 36); x.fill();
-  x.fillStyle = '#0b5d36'; x.beginPath(); x.arc(L, top + 250, 30, 0, 7); x.arc(L + Wc, top + 250, 30, 0, 7); x.fill();
+  x.fillStyle = BG; x.beginPath(); x.arc(L, top + 250, 30, 0, 7); x.arc(L + Wc, top + 250, 30, 0, 7); x.fill();
   x.setLineDash([14, 12]); x.strokeStyle = '#c9d3cc'; x.lineWidth = 4; x.beginPath(); x.moveTo(L + 40, top + 250); x.lineTo(L + Wc - 40, top + 250); x.stroke(); x.setLineDash([]);
-  const ordenados = [...S.mine].sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)) || String(a.created_at).localeCompare(String(b.created_at)));
-  const n = ordenados.findIndex(m => m.id === p.id) + 1;
-  x.textAlign = 'center'; x.fillStyle = '#e2412b'; x.font = '800 44px "Barlow Condensed"';
-  x.fillText((p.campeon ? '🏆 CAMPEÓN · ' : '') + (n ? `MI PARTIDO N.º ${n} EN LA CANCHA` : 'FUI A LA CANCHA'), W / 2, top + 70);
+  x.textAlign = 'center'; x.fillStyle = BG; x.font = '800 44px "Barlow Condensed"';
+  x.fillText(p.campeon ? '🏆 ¡CAMPEONES! · FUI A LA CANCHA' : 'FUI A LA CANCHA', W / 2, top + 70);
   x.fillStyle = '#14201a'; ajustar(x, p.titulo || `${p.local} vs ${p.visitante}`, Wc - 100, 72); x.fillText(p.titulo || `${p.local} vs ${p.visitante}`, W / 2, top + 150);
   x.fillStyle = '#5b6b61'; ajustar(x, `${p.estadio} · ${fdate(p.fecha)}`, Wc - 100, 40, 600, 'Barlow'); x.fillText(`${p.estadio} · ${fdate(p.fecha)}`, W / 2, top + 212);
   // marcador
@@ -308,7 +310,7 @@ async function crearHistoria(p) {
   const gl = glist(p.gol_l), gv = glist(p.gol_v), filas = Math.min(3, Math.max(gl.length, gv.length));
   for (let i = 0; i < filas; i++) { x.textAlign = 'left'; if (gl[i]) { ajustar(x, '⚽ ' + gl[i], Wc / 2 - 70, 34, 600, 'Barlow'); x.fillText('⚽ ' + gl[i], L + 50, y + 90 + i * 48); } x.textAlign = 'right'; if (gv[i]) { ajustar(x, gv[i] + ' ⚽', Wc / 2 - 70, 34, 600, 'Barlow'); x.fillText(gv[i] + ' ⚽', L + Wc - 50, y + 90 + i * 48); } }
   if (p.puntaje) { x.textAlign = 'center'; x.fillStyle = '#f2b705'; x.font = '48px sans-serif'; x.fillText('★'.repeat(p.puntaje) + '☆'.repeat(5 - p.puntaje), W / 2, top + 650); }
-  x.textAlign = 'center'; x.fillStyle = '#ffffff'; x.font = '600 38px Barlow'; x.fillText('@' + S.me.usuario + ' en MiTribuna', W / 2, 1880 - 20);
+  x.textAlign = 'center'; x.fillStyle = AC; x.font = '600 38px Barlow'; x.fillText('@' + S.me.usuario + ' en MiTribuna', W / 2, 1880 - 20);
   return new Promise(r => c.toBlob(b => r(b), 'image/png'));
 }
 async function historia(id, btn) {
