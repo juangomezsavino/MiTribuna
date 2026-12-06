@@ -288,7 +288,7 @@ function vCargar() {
   return `<form class="frm" id="fpart"><h2>${ed ? 'Editar partido' : 'Cargar partido'}</h2>
   <label>Título (opcional)<input name="titulo" value="${esc(d.titulo)}" maxlength="60" placeholder="ej: El clásico de mi vida"></label>
   <label>Fecha<input type="date" name="fecha" value="${esc(d.fecha)}" required max="${today()}"></label>
-  <div class="busq"><button type="button" class="btn sec" data-act="buscarp" style="width:100%">Buscar los partidos de esa fecha</button>${S.busq ? busqHTML() : ''}</div>
+  <div class="busq">${enVentana(d.fecha) ? `<button type="button" class="btn sec" data-act="buscarp" style="width:100%">Buscar los partidos de esa fecha</button>${S.busq ? busqHTML() : ''}` : `<p class="note" style="margin:0">La búsqueda automática funciona con partidos de ayer, hoy o mañana. Este cargalo a mano.</p>`}</div>
   <div class="row"><label>Local<input name="local" list="dlteams" value="${esc(d.local)}" required maxlength="60" placeholder="Equipo local"></label><label>Goles<input type="number" name="gl" min="0" max="50" inputmode="numeric" value="${esc(d.gl)}" required></label></div>
   <div class="row"><label>Visitante<input name="visitante" list="dlteams" value="${esc(d.visitante)}" required maxlength="60" placeholder="Equipo visitante"></label><label>Goles<input type="number" name="gv" min="0" max="50" inputmode="numeric" value="${esc(d.gv)}" required></label></div>
   <div class="two"><label>Goleadores local<input name="gol_l" value="${esc(d.gol_l)}" maxlength="300" placeholder="ej: Martínez 23', Romero 70'"></label><label>Goleadores visitante<input name="gol_v" value="${esc(d.gol_v)}" maxlength="300" placeholder="Separados por coma"></label></div>
@@ -310,6 +310,8 @@ function readDraft() {
 const redraw = () => { const y = scrollY; main.innerHTML = vCargar() + datalists(); scrollTo(0, y); };
 
 /* ---------- buscar partido en API-Football ---------- */
+const diaRel = n => { const t = new Date(); t.setDate(t.getDate() + n); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`; };
+const enVentana = f => f >= diaRel(-1) && f <= diaRel(1);
 const ARG = new Set(EQ.slice(0, 30).map(x => x[0]));
 const kn = t => norm(t).replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ').trim();
 const ALIAS = { 'estudiantes lp': 'Estudiantes de La Plata', 'estudiantes de la plata': 'Estudiantes de La Plata', 'estudiantes rio cuarto': 'Estudiantes de Río Cuarto', 'newells old boys': "Newell's Old Boys", 'velez sarsfield': 'Vélez Sarsfield', 'talleres cordoba': 'Talleres', 'argentinos jrs': 'Argentinos Juniors', 'gimnasia lp': 'Gimnasia de La Plata', 'gimnasia la plata': 'Gimnasia de La Plata', 'gimnasia mendoza': 'Gimnasia de Mendoza', 'union santa fe': 'Unión', 'sarmiento junin': 'Sarmiento de Junín', 'central cordoba de santiago': 'Central Córdoba', 'instituto cordoba': 'Instituto', 'independ rivadavia': 'Independiente Rivadavia', 'belgrano cordoba': 'Belgrano', 'racing club': 'Racing Club', 'boca juniors': 'Boca Juniors', 'river plate': 'River Plate' };
@@ -498,7 +500,7 @@ document.addEventListener('input', e => {
 document.addEventListener('change', async e => {
   if (e.target.id === 'fperfoto') { const f = e.target.files?.[0]; if (!f) return; try { S.pfoto = await comp(f, 500, .8); $('#pfp').innerHTML = pfpInner(S.pfoto); toast('Tocá Guardar para usar esta foto'); } catch (err) { toast('No pude abrir esa foto. Probá con una captura de pantalla de la foto.'); } return; }
   if (e.target.name === 'local' && e.target.form?.id === 'fpart') { const es = e.target.form.estadio, c = CASA[e.target.value.trim()]; if (es && c && (!es.value || es.dataset.auto)) { es.value = c; es.dataset.auto = '1'; } return; }
-  if (e.target.name === 'fecha' && e.target.form?.id === 'fpart' && S.busq) { readDraft(); S.busq = null; redraw(); return; }
+  if (e.target.name === 'fecha' && e.target.form?.id === 'fpart') { readDraft(); S.busq = null; redraw(); return; }
   if (e.target.name === 'intl' && e.target.form?.id === 'fpart') { readDraft(); redraw(); return; }
   if (e.target.id !== 'ffotos') return;
   readDraft(); const files = [...(e.target.files || [])].slice(0, 4 - S.draft.fotos.length); if (!files.length) return;
