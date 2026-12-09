@@ -7,7 +7,7 @@ const seedOf = id => { let h = 7; for (const c of String(id)) h = (h * 31 + c.ch
 const main = $('#main');
 
 /* ---------- estado ---------- */
-const S = { uid: null, me: null, follows: new Set(), bloq: new Set(), mine: [], draft: null, editPerfil: false, pfoto: undefined, scroll: {}, tok: 0, recovery: false };
+const S = { uid: null, me: null, follows: new Set(), bloq: new Set(), mine: [], draft: null, editPerfil: false, pfoto: undefined, scroll: {}, cache: {}, tok: 0, recovery: false };
 let sb = null;
 
 function toast(t) { const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('on'), 2800); }
@@ -30,17 +30,20 @@ sb.auth.onAuthStateChange((ev, session) => {
 });
 
 async function boot() {
-  S.me = null; S.mine = []; S.follows = new Set(); S.bloq = new Set(); $('#msgb').hidden = true;
+  S.me = null; S.mine = []; S.cache = {}; S.follows = new Set(); S.bloq = new Set(); $('#msgb').hidden = true;
   if (!S.uid) { $('#nav').hidden = true; $('#st').textContent = ''; return vAuth(); }
   if (S.recovery) { $('#nav').hidden = true; return vNuevaClave(); }
   loading();
   try {
     S.me = await q(sb.from('profiles').select('*').eq('id', S.uid).maybeSingle());
     if (!S.me) { $('#nav').hidden = true; return vOnboarding(); }
-    const f = await q(sb.from('follows').select('followee').eq('follower', S.uid));
+    const [f, b] = await Promise.all([
+      q(sb.from('follows').select('followee').eq('follower', S.uid)),
+      q(sb.from('bloqueos').select('bloqueado').eq('bloqueador', S.uid)).catch(() => []),
+      loadMine(),
+    ]);
     S.follows = new Set(f.map(x => x.followee));
-    try { const b = await q(sb.from('bloqueos').select('bloqueado').eq('bloqueador', S.uid)); S.bloq = new Set(b.map(x => x.bloqueado)); } catch (e) { S.bloq = new Set(); }
-    await loadMine();
+    S.bloq = new Set(b.map(x => x.bloqueado));
   } catch (e) { fail(e); const m = String(e?.message || e?.code || e || ''); const falta = /does not exist|schema cache|PGRST20[25]|42P01/i.test(m + ' ' + (e?.code || '')); main.innerHTML = `<div class="empty"><p>${falta ? 'La base de datos todavía no tiene las tablas. Falta correr el archivo schema.sql en Supabase.' : 'No se pudo conectar con la base de datos.'}</p><p class="note">Detalle: ${esc(m)}</p><button class="btn" data-act="reintentar">Reintentar</button> <button class="btn ghost" data-act="salir">Cerrar sesión</button></div>`; return; }
   $('#nav').hidden = false; $('#msgb').hidden = false; $('#st').textContent = '@' + S.me.usuario; updUnread(); clearInterval(S.tUnread); S.tUnread = setInterval(updUnread, 30000);
   route();
@@ -86,7 +89,17 @@ function route() {
   const navOn = v === 'u' && a === S.me.usuario ? 'perfil' : v === 'u' ? 'amigos' : v === 'editar' ? 'cargar' : v;
   document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x.dataset.go === navOn));
   const done = () => { if (tok !== S.tok) return false; const y = S.scroll[h]; scrollTo(0, (v === 'inicio' || v === 'u') && y ? y : 0); return true; };
-  const run = async (fn) => { loading(); try { const html = await fn(); if (tok !== S.tok) return; main.innerHTML = html + datalists(); done(); } catch (e) { if (tok === S.tok) { fail(e); main.innerHTML = `<div class="empty"><p>No se pudo cargar.</p><p class="note">Detalle: ${esc(e?.message || e?.code || e)}</p><button class="btn" data-act="reintentar">Reintentar</button></div>`; } } };
+  const run = async (fn) => {
+    const c = S.cache[h];
+    if (c) { main.innerHTML = c; done(); } else loading();
+    try {
+      const html = (await fn()) + datalists(); if (tok !== S.tok) return;
+      S.cache[h] = html;
+      if (html === c) return;
+      const ae = document.activeElement;
+      if (c && main.contains(ae) && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) return;
+      const y = scrollY; main.innerHTML = html; if (c) scrollTo(0, y); else done();
+    } catch (e) { if (tok === S.tok) { fail(e); main.innerHTML = `<div class="empty"><p>No se pudo cargar.</p><p class="note">Detalle: ${esc(e?.message || e?.code || e)}</p><button class="btn" data-act="reintentar">Reintentar</button></div>`; } } };
   if (v === 'cargar') { S.busq = null; S.draft = nuevoDraft(); main.innerHTML = vCargar() + datalists(); scrollTo(0, 0); }
   else if (v === 'editar') { const p = S.mine.find(x => x.id === a); if (!p) { location.hash = 'inicio'; return; } S.draft = { ...p, fotos: p.fotos.map(url => ({ url })) }; main.innerHTML = vCargar() + datalists(); scrollTo(0, 0); }
   else if (v === 'amigos') run(vAmigos);
@@ -100,12 +113,12 @@ function route() {
 const go = h => { if (location.hash.slice(1) === h) route(); else location.hash = h; };
 
 /* ---------- tarjetas ---------- */
-const av = u => { u = u || {}; const c = tc(u.club); return `<div class="av" style="background:${c[0] === '#ffffff' ? c[1] : c[0]}">${okUrl(u.foto_url) ? `<img src="${esc(u.foto_url)}" alt="" loading="lazy">` : esc(ini(u.nombre || u.usuario))}</div>`; };
+const av = u => { u = u || {}; const c = tc(u.club); return `<div class="av" style="background:${c[0] === '#ffffff' ? c[1] : c[0]}">${okUrl(u.foto_url) ? `<img src="${esc(u.foto_url)}" alt="" loading="lazy" decoding="async">` : esc(ini(u.nombre || u.usuario))}</div>`; };
 function tagged(t) { return esc(t).replace(/@([a-z0-9._]{3,30})/g, (m, h) => { const hh = h.replace(/\.+$/, ''); return `<a href="#u/${hh}" class="tag">@${hh}</a>${h.slice(hh.length)}`; }); }
 const cnt = x => Array.isArray(x) ? (x[0]?.count || 0) : 0;
 function card(p, opts = {}) {
   const u = p.autor || {}, mine = p.user_id === S.uid, fotos = (p.fotos || []).filter(okUrl), liked = opts.liked, nl = cnt(p.likes), nc = cnt(p.comentarios);
-  const pics = fotos.length ? fotos.map(f => `<img src="${esc(f)}" alt="Foto del partido" loading="lazy">`).join('') : tribuna(p.local, p.visitante, seedOf(p.id));
+  const pics = fotos.length ? fotos.map(f => `<img src="${esc(f)}" alt="Foto del partido" loading="lazy" decoding="async">`).join('') : tribuna(p.local, p.visitante, seedOf(p.id));
   const chip = n => `<i class="chip" style="background:linear-gradient(90deg,${tc(n)[0]} 50%,${tc(n)[1]} 50%)"></i>`;
   return `<article class="tk" ${opts.detalle ? '' : `data-post="${esc(p.id)}"`}><div class="who">${av(u)}<a href="#u/${esc(u.usuario)}" class="whon"><b>${esc(u.nombre || u.usuario)}</b><small>@${esc(u.usuario)} · ${esc(fdate(p.fecha))}</small></a>${mine ? `<a class="btn ghost" href="#editar/${esc(p.id)}" style="display:grid;place-items:center;text-decoration:none">Editar</a>` : ''}</div>
  <div class="ph"><div class="car">${pics}</div>${fotos.length > 1 ? `<span class="cnt">${fotos.length} fotos ›</span>` : ''}</div>
@@ -126,12 +139,14 @@ async function myLikes(ids) { if (!ids.length) return new Set(); const r = await
 /* ---------- inicio ---------- */
 async function vInicio() {
   const ids = [S.uid, ...S.follows];
-  const feed = await q(sb.from('partidos').select(SEL).in('user_id', ids).order('fecha', { ascending: false }).order('created_at', { ascending: false }).limit(60));
+  const [feed, ppl] = await Promise.all([
+    q(sb.from('partidos').select(SEL).in('user_id', ids).order('fecha', { ascending: false }).order('created_at', { ascending: false }).limit(30)),
+    S.follows.size < 3 ? q(sb.from('profiles').select('*').neq('id', S.uid).order('created_at', { ascending: false }).limit(8)) : Promise.resolve([]),
+  ]);
   const lk = await myLikes(feed.map(p => p.id));
   const s = stats(S.mine, S.me.club);
   let sug = '';
   if (S.follows.size < 3) {
-    const ppl = await q(sb.from('profiles').select('*').neq('id', S.uid).order('created_at', { ascending: false }).limit(8));
     const nuevos = ppl.filter(u => !S.follows.has(u.id) && !S.bloq.has(u.id)).slice(0, 4);
     if (nuevos.length) sug = `<h3>Gente para seguir</h3><div class="ppl" style="margin-bottom:18px">${nuevos.map(personaRow).join('')}</div>`;
   }
@@ -165,7 +180,7 @@ async function vPerfil(h, tab) {
     q(sb.from('follows').select('followee', { count: 'exact', head: true }).eq('follower', u.id)),
   ]);
   const s = stats(ps, u.club), sigo = S.follows.has(u.id);
-  const tile = (p) => { const f = (p.fotos || []).find(okUrl); return `<a class="tile" href="#p/${esc(p.id)}" aria-label="${esc(p.local + ' ' + p.gl + ' a ' + p.gv + ' ' + p.visitante)}">${f ? `<img src="${esc(f)}" alt="" loading="lazy">` : tribuna(p.local, p.visitante, seedOf(p.id))}${p.fijado && p.user_id === u.id ? `<i class="pin" style="color:#fff">${PIN}</i>` : ''}${p.campeon ? `<i class="cupt">${CUP}</i>` : ''}<span>${p.titulo ? esc(p.titulo) : `${esc(p.gl)}-${esc(p.gv)} ${esc(p.local.split(' ')[0])}`}</span></a>`; };
+  const tile = (p) => { const f = (p.fotos || []).find(okUrl); return `<a class="tile" href="#p/${esc(p.id)}" aria-label="${esc(p.local + ' ' + p.gl + ' a ' + p.gv + ' ' + p.visitante)}">${f ? `<img src="${esc(f)}" alt="" loading="lazy" decoding="async">` : tribuna(p.local, p.visitante, seedOf(p.id))}${p.fijado && p.user_id === u.id ? `<i class="pin" style="color:#fff">${PIN}</i>` : ''}${p.campeon ? `<i class="cupt">${CUP}</i>` : ''}<span>${p.titulo ? esc(p.titulo) : `${esc(p.gl)}-${esc(p.gv)} ${esc(p.local.split(' ')[0])}`}</span></a>`; };
   let body = '';
   if (tab === 'tags') {
     const like = '%@' + u.usuario.replace(/[\\%_]/g, '\\$&') + '%';
@@ -235,7 +250,7 @@ async function vPost(id) {
 const postUrl = id => location.origin + location.pathname + '#p/' + id;
 function msgText(t) { return tagged(t).replace(/https?:\/\/[^\s<]*#p\/([0-9a-f-]{36})/g, (m, id) => `<a href="#p/${id}">Ver publicación</a>`); }
 const hora = ts => { const d = new Date(ts); const hoy = new Date(); const hm = d.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }); return d.toDateString() === hoy.toDateString() ? hm : fdate(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`) + ' ' + hm; };
-async function updUnread() { try { const n = await q(sb.from('mensajes').select('id', { count: 'exact', head: true }).eq('para', S.uid).eq('leido', false)); $('#badge').textContent = n ? (n > 9 ? '9+' : n) : ''; } catch (e) { } }
+async function updUnread() { if (document.hidden) return; try { const n = await q(sb.from('mensajes').select('id', { count: 'exact', head: true }).eq('para', S.uid).eq('leido', false)); $('#badge').textContent = n ? (n > 9 ? '9+' : n) : ''; } catch (e) { } }
 const MSEL = '*,de_p:profiles!mensajes_de_fkey(*),para_p:profiles!mensajes_para_fkey(*)';
 async function vMensajes() {
   const ms = await q(sb.from('mensajes').select(MSEL).or(`de.eq.${S.uid},para.eq.${S.uid}`).order('created_at', { ascending: false }).limit(300));
@@ -256,6 +271,7 @@ async function vChat(h) {
   const tok = S.tok; let last = ms.length ? ms[ms.length - 1].id : '';
   S.tChat = setInterval(async () => {
     if (tok !== S.tok) return clearInterval(S.tChat);
+    if (document.hidden) return;
     try { const r = await chatMsgs(o.id); const l = r.length ? r[r.length - 1].id : ''; if (l !== last && tok === S.tok) { last = l; $('#chat').innerHTML = bubbles(r); $('#chatend').scrollIntoView(); if (r.some(m => m.para === S.uid && !m.leido)) { await sb.from('mensajes').update({ leido: true }).eq('de', o.id).eq('para', S.uid).eq('leido', false); updUnread(); } } } catch (e) { }
   }, 8000);
   return `<div class="chathead"><a class="btn sec" href="#mensajes" style="display:grid;place-items:center;text-decoration:none">‹</a>${av(o)}<a href="#u/${esc(o.usuario)}" class="whon" style="flex:1"><b>${esc(o.nombre || o.usuario)}</b><small>@${esc(o.usuario)}</small></a><button class="btn ghost" data-act="reportar" data-t="mensaje" data-id="${esc(o.id)}">Reportar</button></div>
@@ -472,6 +488,7 @@ document.addEventListener('click', async e => {
   const a = e.target.closest('[data-act]');
   if (!a) { const t = e.target.closest('[data-post]'); if (t && !e.target.closest('button,a,input,textarea,label')) go('p/' + t.dataset.post); return; }
   const act = a.dataset.act;
+  if (!/^(volver|reintentar|authmodo|compartir|historia|tab)$/.test(act)) S.cache = {};
   try {
     if (act === 'reintentar') boot();
     else if (act === 'authmodo') vAuth(a.dataset.m);
@@ -524,6 +541,7 @@ document.addEventListener('click', async e => {
 });
 
 document.addEventListener('submit', async e => {
+  S.cache = {};
   e.preventDefault(); const f = e.target, fd = new FormData(f), btn = f.querySelector('button:not([type=button])');
   const busy = on => { if (btn) { btn.disabled = on; btn.style.opacity = on ? .6 : 1; } };
   busy(true);
@@ -621,3 +639,4 @@ document.addEventListener('change', async e => {
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && e.target.id === 'mtxt') { e.preventDefault(); e.target.form.requestSubmit(); } if (e.key === 'Escape') closeOv(); });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
+document.addEventListener('visibilitychange', () => { if (!document.hidden && S.me) updUnread(); });
